@@ -154,7 +154,18 @@ class Form {
 	function processarNotas() {
 		$db = $this->db;
 		$ok = true;
-		$formula = $_POST['formula'];
+		$formula = isset($_POST['formula']) ? trim($_POST['formula']) : '';
+
+		if ($formula !== '' && isset($_POST['codtarefaturma'])) {
+			$cmd = "UPDATE tarefaturma SET avaliacaonotas = :avaliacaonotas WHERE codtarefaturma = :codtarefaturma";
+			$stmt = $db->prepare($cmd);
+			$stmt->bindValue(':avaliacaonotas', $formula, PDO::PARAM_STR);
+			$stmt->bindValue(':codtarefaturma', $_POST['codtarefaturma'], PDO::PARAM_INT);
+			$okFormula = $stmt->execute();
+			if (! $okFormula) {
+				$ok = false;
+			}
+		}
 
 		$lexer = new FormulaLexer();
 		$tokens = $lexer->tokenize($formula);
@@ -384,7 +395,7 @@ class Form {
 		$codturmaFiltro = isset($_REQUEST['codturma']) && $_REQUEST['codturma'] !== '' ? (int)$_REQUEST['codturma'] : 0;
 		$codtarefaFiltro = isset($_REQUEST['codtarefa']) && $_REQUEST['codtarefa'] !== '' ? (int)$_REQUEST['codtarefa'] : 0;
 		?>
-		<?php if ($this->modo != "novo" && $this->modo != "alterar") { ?>
+		<?php if ($this->modo != "novo" && $this->modo != "alterar" && $this->modo != "llm") { ?>
 			<p><a href="cadtarefaturma.php?modo=novo" class="btn btn-success">Nova atribuição</a></p>
 		<?php } ?>
 		<form action="cadtarefaturma.php" method="get" role="form" class="form-horizontal">
@@ -461,6 +472,7 @@ class Form {
 				"tt.codturma , " .
 				"tt.codtarefa , " .
 				"tt.codtarefaturma , " .
+				"tt.avaliacaonotas , " .
 				"to_char(datainicio, 'DD/MM/YYYY') as datainicio , " .
 				"to_char(datafim, 'DD/MM/YYYY') as datafim , " .
 				"tt.observacao , " .
@@ -535,6 +547,7 @@ class Form {
 					<input type="hidden" name="codcurso" value="<?php echo $codcursoFiltro; ?>">
 					<input type="hidden" name="codturma" value="<?php echo $codturmaFiltro; ?>">	
 					<input type="hidden" name="codtarefa" value="<?php echo $codtarefaFiltro; ?>">
+					<input type="hidden" name="codtarefaturma" value="<?php echo $row['codtarefaturma']; ?>">
 					<input type="hidden" name="modo" value="salvarNotas">
 					<button type="submit" class="btn btn-secondary" onclick="this.form.elements['modo'].value='salvarNotas'">Salvar Notas</button>
 				</td>
@@ -563,11 +576,15 @@ class Form {
 						$tblAlunos = $db->prepare($cmd);
 						$tblAlunos->bindValue(':codtarefaturma', $row['codtarefaturma'], PDO::PARAM_INT);
 						$tblAlunos->execute();
+						$formulaSalva = isset($row['avaliacaonotas']) ? trim($row['avaliacaonotas']) : '';
+						if ($formulaSalva === '') {
+							$formulaSalva = '=SE(OU(MOSS > 40; IA > 80); 0; MAX(NOTA; NOTA_LLM))';
+						}
 						echo "";
 						echo "<table class=\"table table-striped\" style=\"table-layout:fixed; word-wrap:break-word;\">" .
 							"<tr>" .
 							"<th>Fórmula:</th>" .
-							"<th colspan=\"5\"><input type=\"text\" id=\"formula\" name=\"formula\" class=\"form-control\" value=\"=SE(OU(MOSS > 40; IA > 80); 0; MAX(NOTA; NOTA_LLM))\"></th>" .
+							"<th colspan=\"5\"><input type=\"text\" id=\"formula-$row[codtarefaturma]\" name=\"formula\" class=\"form-control\" value=\"" . htmlspecialchars($formulaSalva, ENT_QUOTES, 'UTF-8') . "\"></th>" .
 							"<th colspan=\"2\"><button type=\"submit\" class=\"btn btn-secondary\" onclick=\"this.form.elements['modo'].value='processarNotas'\">Processar Notas</button></th>" .
 							"<th colspan=\"2\"><button type=\"submit\" class=\"btn btn-secondary\" onclick=\"this.form.elements['modo'].value='salvarNotas'\">Salvar Notas</button></th>" .
 							"</tr>" .
@@ -688,14 +705,14 @@ class Form {
 			#return;
 		} else {
 
-			$filesPath = "../uploads/CURSO$codcurso/TURMA$codturma/TTURMA$codtarefaturma/*/*.c";
+			$filesPath = "../uploads/CURSO$codcurso/TURMA$codturma/TTURMA$codtarefaturma/*/*.java";
 			#echo "<p>Arquivos a serem enviados para MOSS: $filesPath</p>";
 			include("moss.php");
 			$userid = "382132825"; // Enter your MOSS userid
 			$moss = new MOSS($userid);
-			$moss->setLanguage('c');
+			$moss->setLanguage('java');
 			$moss->addByWildcard($filesPath);
-			#$moss->addBaseFile('../uploads/CURSO1/TURMA1/TTURMA7/TTALUNO167/main.c');
+			#$moss->addBaseFile('../uploads/CURSO1/TURMA1/TTURMA7/TTALUNO167/main.java');
 			$moss->setCommentString("This is a test");
 
 			$resUrl = trim($moss->send());
