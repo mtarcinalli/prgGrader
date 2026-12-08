@@ -20,11 +20,16 @@ class Form {
 	
 	function formulario() {
 		$db = $this->db;
+		$codtarefa = isset($_REQUEST['codtarefa']) && is_numeric($_REQUEST['codtarefa']) ? (int)$_REQUEST['codtarefa'] : 0;
 		$cmd = "SELECT t.* FROM tarefa t WHERE codtarefa = :codtarefa";
 		$tbl = $db->prepare($cmd);
-		$tbl->bindValue(':codtarefa', $_REQUEST['codtarefa'], PDO::PARAM_INT);
+		$tbl->bindValue(':codtarefa', $codtarefa, PDO::PARAM_INT);
 		$tbl->execute();
 		$rowTbl = $tbl->fetch();
+		if (!$rowTbl) {
+			echo "<div class=\"alert alert-danger\" role=\"alert\">Tarefa não encontrada.</div>";
+			return;
+		}
 		$prompt = $rowTbl['promptanalisellm'];
 
 		echo "<table class='table'>" .
@@ -61,8 +66,8 @@ class Form {
 				"WHERE tt.codtarefa = :codtarefa ";
 				#"ORDER BY nome asc";
 		$tbl = $db->prepare($cmd);
-		$tbl->bindValue(':codtarefa', $_REQUEST['codtarefa'], PDO::PARAM_INT);
-		$tbl->bindValue(':codtarefaturmaaluno', $_REQUEST['cp'], PDO::PARAM_INT);
+		$tbl->bindValue(':codtarefa', $codtarefa, PDO::PARAM_INT);
+		$tbl->bindValue(':codtarefaturmaaluno', (int)$_REQUEST['cp'], PDO::PARAM_INT);
 		$tbl->execute();
 
 		echo '<form action="cadtarefaaluno.php" method="post">';
@@ -112,7 +117,7 @@ class Form {
 								"ORDER BY nome ASC";
 						$tblAlunos = $db->prepare($cmd);
 						$tblAlunos->bindValue(':codtarefaturma', $row['codtarefaturma'], PDO::PARAM_INT);
-						$tblAlunos->bindValue(':codtarefaturmaaluno', $_REQUEST['cp'], PDO::PARAM_INT);
+						$tblAlunos->bindValue(':codtarefaturmaaluno', (int)$_REQUEST['cp'], PDO::PARAM_INT);
 						$tblAlunos->execute();
 						echo "<table class=\"table table-striped\" style=\"table-layout:fixed; word-wrap:break-word;\">" .
 							"<tr>" .
@@ -145,8 +150,8 @@ class Form {
 									"<td>" .
 									"<input type=\"hidden\" name=\"cp\" value=\"$_REQUEST[cp]\">" .
 									"<input type=\"hidden\" name=\"codtarefa\" value=\"$_REQUEST[codtarefa]\">" .
-									"<input type=\"hidden\" name=\"modo\" value=\"salvar\">" .
-									"<button type=\"submit\" class=\"btn btn-primary\">Salvar</button></td>" .
+									"<button type=\"submit\" name=\"modo\" value=\"salvar\" class=\"btn btn-primary\">Salvar</button> " .
+									"<button type=\"submit\" name=\"modo\" value=\"reprocessar\" class=\"btn btn-warning\" onclick=\"return confirm('Confirma o reprocessamento da correção automática?');\">Reprocessar correção</button></td>" .
 									"</tr>";
 
 							$analiseLLM = $rowAluno["analisellm"];
@@ -411,13 +416,73 @@ class Form {
 			echo "<div class=\"alert alert-danger\" role=\"alert\">Erro salvar notas finais!</div>";
 		}
 	}
+
+	function reprocessar() {
+		$db = $this->db;
+		$codtarefaturmaaluno = isset($_REQUEST['cp']) && ctype_digit((string)$_REQUEST['cp']) ? (int)$_REQUEST['cp'] : 0;
+		$codtarefa = isset($_REQUEST['codtarefa']) && ctype_digit((string)$_REQUEST['codtarefa']) ? (int)$_REQUEST['codtarefa'] : 0;
+
+		$cmd = "SELECT tta.codtarefaturmaaluno, tta.entregas, tt.codtarefaturma, tt.codturma, " .
+				"tu.codcurso, tt.codtarefa, t.codplugin " .
+				"FROM tarefaturmaaluno tta " .
+				"INNER JOIN tarefaturma tt ON tt.codtarefaturma = tta.codtarefaturma " .
+				"INNER JOIN turma tu ON tu.codturma = tt.codturma " .
+				"INNER JOIN tarefa t ON t.codtarefa = tt.codtarefa " .
+				"WHERE tta.codtarefaturmaaluno = :codtarefaturmaaluno AND tt.codtarefa = :codtarefa";
+		$stmt = $db->prepare($cmd);
+		$stmt->bindValue(':codtarefaturmaaluno', $codtarefaturmaaluno, PDO::PARAM_INT);
+		$stmt->bindValue(':codtarefa', $codtarefa, PDO::PARAM_INT);
+		$stmt->execute();
+		$row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+		if (!$row || $row['entregas'] < 1) {
+			echo "<div class=\"alert alert-danger\" role=\"alert\">Não foi encontrado um envio para reprocessar.</div>";
+			return;
+		}
+
+		$diretorio = realpath("../uploads/CURSO$row[codcurso]/TURMA$row[codturma]/TTURMA$row[codtarefaturma]/TTALUNO$row[codtarefaturmaaluno]");
+		$solucao = realpath("../uploads/TAREFAS/T$row[codtarefa]/solution");
+		$corretor = realpath("../uploads/CORRETORES/PLUGIN$row[codplugin]/corretor");
+		if (!$diretorio || !$solucao || !$corretor || !is_file("$corretor/grader.sh")) {
+			echo "<div class=\"alert alert-danger\" role=\"alert\">Não foi possível localizar os arquivos necessários para reprocessar a tarefa.</div>";
+			return;
+		}
+
+		$cmd = "cd " . escapeshellarg($diretorio) .
+				" && cp -a " . escapeshellarg("$solucao/.") . " ." .
+				" && cp -a " . escapeshellarg("$corretor/.") . " ." .
+				" && bash ./grader.sh 2>&1";
+		exec($cmd, $outputLines);
+		$output = implode("\n", $outputLines);
+		if (!preg_match('/(\d+)\s*%\s*$/', trim($output), $matches)) {
+			echo "<div class=\"alert alert-danger\" role=\"alert\">Erro ao reprocessar a tarefa. O corretor não retornou uma nota válida.</div>";
+			return;
+		}
+
+		$nota = (int)$matches[1];
+		$output = iconv('UTF-8', 'UTF-8//IGNORE', $output);
+		$cmd = "UPDATE tarefaturmaaluno SET resultados = :resultados, nota = :nota " .
+				"WHERE codtarefaturmaaluno = :codtarefaturmaaluno";
+		$stmt = $db->prepare($cmd);
+		$stmt->bindValue(':resultados', $output, PDO::PARAM_STR);
+		$stmt->bindValue(':nota', $nota, PDO::PARAM_INT);
+		$stmt->bindValue(':codtarefaturmaaluno', $codtarefaturmaaluno, PDO::PARAM_INT);
+		if (!$stmt->execute()) {
+			echo "<div class=\"alert alert-danger\" role=\"alert\">Erro ao salvar o resultado do reprocessamento.</div>";
+			return;
+		}
+
+		echo "<div class=\"alert alert-success\" role=\"alert\">Correção reprocessada com sucesso!<br>Nota: $nota</div>";
+	}
  	
-	
 	
 	
 	function acao() {
 		if ($this->modo == "salvar") {
 			$this->salvar();
+		}
+		if ($this->modo == "reprocessar") {
+			$this->reprocessar();
 		}
 		$this->formulario();
 	}
