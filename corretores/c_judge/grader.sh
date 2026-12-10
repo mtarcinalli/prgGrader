@@ -43,7 +43,16 @@ total=0
 passed=0
 
 normalize() {
-	sed 's/\r$//' "$1" | sed 's/[[:space:]]\+$//' | sed -e :a -e '/^\n*$/{$d;N;ba;}'  > "$1.norm"
+    awk '{
+        sub(/\r$/, "");
+        sub(/[[:space:]]+$/, "");
+        if ($0 == "") {
+            blank = blank "\n";
+        } else {
+            printf "%s%s\n", blank, $0;
+            blank = "";
+        }
+    }' "$1" > "$1.norm"
 }
 
 for in_file in "${inputs[@]}"; do
