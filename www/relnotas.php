@@ -28,47 +28,49 @@ while ($row = $tbl->fetch()){
 </form>
 <?php
 if (isset($_REQUEST["codturma"])) {
-    # tarefas
-    $cmd = "select tt.codtarefaturma, t.sigla ".
+    # tarefas agrupadas pela sigla
+    $cmd = "SELECT t.sigla ".
             "FROM tarefaturma tt ".
-            "INNER JOIN tarefa t ON t.codtarefa = tt.codtarefa " .
-            "WHERE tt.codturma = :codturma ".
+            "INNER JOIN tarefa t ON t.codtarefa = tt.codtarefa ".
+            "WHERE tt.codturma = :codturma " .
+            #"AND tt.codtarefaturma <> 6 ".
+            #"AND t.sigla <> 'AVALIAÇÃO-SUB' ".
+            "GROUP BY t.sigla ".
             "ORDER BY t.sigla ASC";
     $tblTarefas = $db->prepare($cmd);
     $tblTarefas->bindValue(':codturma', $_REQUEST['codturma'], PDO::PARAM_INT);
     $tblTarefas->execute();
     $tarefas = array();
-    $avaliacoes = array();
     while ($row = $tblTarefas->fetch(PDO::FETCH_ASSOC)) {
-        if ($row["sigla"] == "AVALIAÇÃO-SUB") continue;
         $tarefas[] = $row;
-        if (substr($row["sigla"], 0, 6) === "AVALIA") {
-            $avaliacoes[] = $row["codtarefaturma"];
-        }
     }
     # alunos
     $cmd = "SELECT a.codaluno, a.nome, a.email, codturma ".
                 "FROM aluno a ".
                 "INNER JOIN turmaaluno ta ON a.codaluno = ta.codaluno ".
-                "WHERE codturma = :codturma ORDER BY a.nome";
+                "WHERE codturma = :codturma ".
+                "ORDER BY a.nome";
     $tblAlunos = $db->prepare($cmd);
     $tblAlunos->bindValue(':codturma', $_REQUEST['codturma'], PDO::PARAM_INT);
     $tblAlunos->execute();
     while ($row = $tblAlunos->fetch(PDO::FETCH_ASSOC)) {
         $alunos[] = $row;
     }
-    # notas
-    $cmd = "SELECT tta.codtarefaturma, codaluno, nota as notafinal, codturma ".
+    # notas: maior nota por aluno e sigla da tarefa
+    $cmd = "SELECT tta.codaluno, t.sigla, MAX(tta.notafinal) AS notafinal ".
                 "FROM tarefaturmaaluno tta ".
                 "INNER JOIN tarefaturma tt ON tta.codtarefaturma = tt.codtarefaturma ".
-                "WHERE codturma = :codturma ".
-                "";
-    $tblAlunos = $db->prepare($cmd);
-    $tblAlunos->bindValue(':codturma', $_REQUEST['codturma'], PDO::PARAM_INT);
-    $tblAlunos->execute();
+                "INNER JOIN tarefa t ON t.codtarefa = tt.codtarefa ".
+                "WHERE tt.codturma = :codturma ".
+                #"AND tt.codtarefaturma <> 6 ".
+                #"AND t.sigla <> 'AVALIAÇÃO-SUB' ".
+                "GROUP BY tta.codaluno, t.sigla";
+    $tblNotas = $db->prepare($cmd);
+    $tblNotas->bindValue(':codturma', $_REQUEST['codturma'], PDO::PARAM_INT);
+    $tblNotas->execute();
     $notas = array();
-    while ($row = $tblAlunos->fetch(PDO::FETCH_ASSOC)) {
-        $notas[$row["codaluno"]][$row["codtarefaturma"]] = $row["notafinal"];
+    while ($row = $tblNotas->fetch(PDO::FETCH_ASSOC)) {
+        $notas[$row["codaluno"]][$row["sigla"]] = $row["notafinal"];
     }
     # exibição
     echo "<table class=\"table\">".
@@ -85,9 +87,14 @@ if (isset($_REQUEST["codturma"])) {
         echo "<td>$aluno[email]</td>";
         $notaTotal = 0;
         foreach ($tarefas as $tarefa) {
-            if (array_key_exists($aluno["codaluno"], $notas)) {
-                $notaTotal += $notas[$aluno["codaluno"]][$tarefa["codtarefaturma"]];
-                echo "<td class=\"text-center\">" . $notas[$aluno["codaluno"]][$tarefa["codtarefaturma"]] . "</td>\n";
+            $sigla = $tarefa["sigla"];
+            $nota = isset($notas[$aluno["codaluno"]][$sigla])
+                    ? $notas[$aluno["codaluno"]][$sigla]
+                    : null;
+
+            if ($nota !== null) {
+                $notaTotal += $nota;
+                echo "<td class=\"text-center\">$nota</td>\n";
             } else {
                 echo "<td class=\"text-center\"></td>\n";
             }
